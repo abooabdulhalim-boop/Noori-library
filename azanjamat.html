@@ -156,8 +156,11 @@ const login=safe(async()=>{const m=M.find(x=>x.id===$('lm').value);if(!m)return 
 const ownerLogin=safe(async first=>{
  if(demo)ME={owner:true,uid:'o'};
  else{const e=$('oe').value,p=$('op').value;
-  const c=first?await AU.createUserWithEmailAndPassword(e,p):await AU.signInWithEmailAndPassword(e,p);
-  if(first)await DB.doc('config/owner').set({uid:c.user.uid});
+  let c;
+  try{c=first?await AU.createUserWithEmailAndPassword(e,p):await AU.signInWithEmailAndPassword(e,p)}
+  catch(x){if(x.code!=='auth/email-already-in-use')throw x;c=await AU.signInWithEmailAndPassword(e,p)}
+  if(first){const r=DB.doc('config/owner'),o=await r.get();
+   if(!o.exists)await r.set({uid:c.user.uid});else if(o.data().uid!==c.user.uid)toast('Owner پہلے سے کوئی اور اکاؤنٹ ہے')}
   await setUser(c.user)}
  go('home')});
 function logout(){demo?ME=null:AU.signOut();ME=null;hist=[];view=['home'];render()}
@@ -222,3 +225,4 @@ setTimeout(()=>{$('splash').remove();if(!ME&&view[0]==='home')go('login')},2500)
 </script>
 </body>
 </html>
+
