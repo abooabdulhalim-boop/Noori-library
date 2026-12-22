@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ur" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مساجد اذان و جماعت ٹائم مینجمنٹ سسٹم</title>
+<!--
+Firebase جوڑنے کا طریقہ
+1) console.firebase.google.com پر نیا Project اور Web App بنائیں۔
+2) Authentication میں Email/Password اور Firestore Database فعال کریں۔
+3) نیچے FIREBASE_CONFIG میں اپنی config لگائیں۔
+4) Firestore > Rules میں یہ لگا کر Publish کریں:
+
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{db}/documents {
+  function owner(){ return request.auth != null &&
+   get(/databases/$(db)/documents/config/owner).data.uid == request.auth.uid; }
+  match /config/owner {
+   allow read: if true;
+   allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+  }
+  match /mosques/{id} {
+   allow read: if true;
+   allow create, delete: if owner();
+   allow update: if owner() || (request.auth != null && request.auth.uid == resource.data.adminUid
+     && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['adminUid','active','v']));
+  }
+ }
+}
+5) فوراً ایپ کھول کر "پہلی بار Owner بنائیں" دبائیں۔ پہلا شخص ہی Owner بنتا ہے۔
+-->
+<style>
+:root{--g:#0b5d43;--au:#c59b3b;--bg:#f3f7f4}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#14261f;font:17px/2 "Noto Nastaliq Urdu","Jameel Noori Nastaleeq",serif}
+header{background:var(--g);color:#fff;padding:8px 12px;border-bottom:4px solid var(--au);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+header b{flex:1;min-width:200px}
+main{max-width:900px;margin:auto;padding:12px}
+button,input,select{font:inherit;border-radius:10px;border:1px solid #bcd;padding:6px 12px}
+button{background:var(--g);color:#fff;border:0;cursor:pointer;min-height:46px}
+header button{background:#fff;color:var(--g)}
+button.d{background:#a32d2d}
+input,select{width:100%;background:#fff}
+.c{background:#fff;border-top:3px solid var(--au);border-radius:14px;padding:14px;margin:12px 0}
+table{width:100%;border-collapse:collapse;text-align:center}
+td,th{border-bottom:1px solid #dde;padding:4px}
+td input{min-width:100px}
+.r{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+img.l{width:56px;height:56px;border-radius:50%;object-fit:cover}
+#splash{position:fixed;inset:0;background:var(--g);color:#fff;display:grid;place-content:center;text-align:center;z-index:9;padding:20px}
+#splash svg{width:180px;margin:auto;animation:in 1.5s}
+@keyframes in{from{opacity:0;transform:scale(.8)}}
+#toast{position:fixed;bottom:12px;inset-inline:12px;background:#14261f;color:#fff;padding:10px;border-radius:10px;display:none;z-index:8}
+</style>
+</head>
+<body>
+<div id="splash">
+<svg viewBox="0 0 200 150" aria-label="گنبدِ خضراء"><path d="M55 100Q45 55 100 30Q155 55 145 100Z" fill="#3fae72" stroke="#e8c66a" stroke-width="4"/><path d="M100 30V10M45 100h110v45H45zM20 145V40l10-20 10 20v105M160 145V40l10-20 10 20v105" fill="none" stroke="#e8c66a" stroke-width="4"/></svg>
+<h2>مساجد اذان و جماعت ٹائم مینجمنٹ سسٹم</h2>
+</div>
+<header><b>مساجد اذان و جماعت</b>
+<button onclick="go('home')">ہوم</button><button onclick="back()">واپس</button>
+<button onclick="go('list')">تمام مساجد</button><button onclick="go('sound')">آواز</button>
+<button id="auth" onclick="ME?logout():go('login')">لاگ اِن</button></header>
+<main id="app"></main>
+<div id="toast" role="alert"></div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const FIREBASE_CONFIG={
+ apiKey:"AIzaSyCnjJT2EnEqCj_EBTAJ-Y3BNUhmlb6igTg",
+ authDomain:"masjid-azan-jamaat-system.firebaseapp.com",
+ projectId:"masjid-azan-jamaat-system",
+ storageBucket:"masjid-azan-jamaat-system.firebasestorage.app",
+ messagingSenderId:"77018395655",
+ appId:"1:77018395655:web:b980a34cf6c84a050126a2"
+};
+
+const P={fajr:'فجر',zuhr:'ظہر',asr:'عصر',maghrib:'مغرب',isha:'عشاء'};
+const F={name:'مسجد کا نام',address:'مکمل پتہ',city:'شہر',district:'ضلع',state:'ریاست',phone:'مسجد کا موبائل',mutawalli:'متولی کا نام',mPhone:'متولی کا موبائل',imam:'امام صاحب کا نام',iPhone:'امام صاحب کا موبائل'};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const LS={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{toast('محفوظ نہ ہو سکا')}}};
+const day=(n=0)=>{const d=new Date();d.setDate(d.getDate()+n);return d.toLocaleDateString('en-CA')};
+const h12=t=>{if(!t)return'—';let[h,m]=t.split(':');return(h%12||12)+':'+m+(h<12?' AM':' PM')};
+const mins=t=>t?t.split(':')[0]*60+ +t.split(':')[1]:null;
+let DB=null,AU=null,M=[],ME=null,view=['home'],hist=[];
+const demo=!FIREBASE_CONFIG.apiKey;
+
+function toast(s){$('toast').textContent=s;$('toast').style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').style.display='none',8000)}
+// تاریخ کے مطابق: اس تاریخ یا اس سے پہلے کا آخری ریکارڈ
+function times(m,date){const k=Object.keys(m.days||{}).filter(k=>k<=date).sort().pop();return k?m.days[k]:{}}
+const mine=m=>ME&&(ME.owner||ME.uid===m.adminUid);
+const email=(id,v)=>`${id.toLowerCase()}.${v}@masjid.app`;
+
+async function save(m){
+ if(demo){const i=M.findIndex(x=>x.id===m.id);i<0?M.push(m):M[i]=m;LS.set('mosques',M);render();return}
+ const{id,...d}=m;await DB.collection('mosques').doc(id).set(d);
+}
+const safe=f=>async(...a)=>{try{await f(...a)}catch(e){toast('کام نہ ہو سکا: '+(e.code||e.message))}};
+
+function go(...v){hist.push(view);view=v;render()}
+function back(){view=hist.pop()||['home'];render()}
+
+function table(m,date=day()){const t=times(m,date);return`<table><tr><th>نماز<th>اذان<th>جماعت</tr>${Object.keys(P).map(p=>`<tr><th>${P[p]}<td>${h12(t[p]?.a)}<td>${h12(t[p]?.j)}</tr>`).join('')}</table>`}
+function card(m){return`<div class="c">${m.logo?`<img class="l" src="${esc(m.logo)}" alt="">`:''}<h3>${esc(m.name)} ${m.active?'':'(غیر فعال)'}</h3>
+<div>${esc(m.address)}<br>امام: ${esc(m.imam)} ${esc(m.iPhone)}<br>متولی: ${esc(m.mutawalli)} ${esc(m.mPhone)}<br>مسجد: ${esc(m.phone)}</div>${table(m)}
+<div class="r"><button onclick="go('mosque','${esc(m.id)}')">تفصیل</button></div></div>`}
+const visible=()=>M.filter(m=>m.active||mine(m));
+const chosen=()=>visible().find(m=>m.id===LS.get('chosen'))||visible().find(m=>ME&&m.adminUid===ME.uid)||visible()[0];
+
+function next(){
+ const m=chosen();if(!m)return'';const now=new Date(),n=now.getHours()*60+now.getMinutes();
+ const find=k=>{for(let d=0;d<2;d++){const t=times(m,day(d));for(const p in P){const x=mins(t[p]?.[k]);if(x!=null&&x+d*1440>n)return{p,t:t[p][k],left:x+d*1440-n}}}};
+ const line=(label,x)=>x?`<div>اگلی ${label}: <b>${P[x.p]} ${h12(x.t)}</b><br>باقی: ${Math.floor(x.left/60)} گھنٹے ${x.left%60} منٹ</div>`:'';
+ return`<b>${esc(m.name)}</b>${line('اذان',find('a'))}${line('جماعت',find('j'))}`;
+}
+
+function render(){
+ const[v,id]=view,A=$('app'),m=M.find(x=>x.id===id);
+ $('auth').textContent=ME?'لاگ آؤٹ':'لاگ اِن';
+ let h=demo?'<div class="c">⚠️ آزمائشی موڈ: Firebase نہیں جڑا۔ ڈیٹا صرف اسی فون میں رہے گا اور لاگ اِن محفوظ نہیں۔</div>':'';
+ if(v==='home'){
+  h+=`<div class="c">کل مساجد: ${M.length} | فعال: ${M.filter(x=>x.active).length} | کل ایڈمن: ${M.filter(x=>x.adminUid).length}<br>تاریخ: ${new Date().toLocaleDateString('ur-PK',{dateStyle:'full'})}</div>`;
+  if(chosen())h+=`<div class="c" id="next">${next()}</div>`;
+  if(ME?.owner)h+=`<div class="r"><button onclick="go('form')">نئی مسجد شامل کریں</button><button onclick="backup()">بیک اپ / Export</button></div><label>بیک اپ بحال کریں<input type="file" accept=".json" onchange="restore(this)"></label>`;
+  h+=visible().filter(x=>!ME||ME.owner||mine(x)).map(card).join('')||'<div class="c">ابھی کوئی مسجد شامل نہیں۔</div>';
+ }
+ if(v==='list')h+='<h2>تمام مساجد</h2>'+visible().map(card).join('');
+ if(v==='mosque'&&m){
+  h+=card(m).replace(/<div class="r">.*?<\/div>/s,'')+`<div class="r"><button onclick="LS.set('chosen','${m.id}');toast('اس مسجد کے اعلانات منتخب ہو گئے')">اس مسجد کے اعلان سنیں</button></div>`;
+  if(mine(m))h+=`<div class="r"><button onclick="go('times','${m.id}',day())">⏰ اوقات مقرر کریں</button><button onclick="go('form','${m.id}')">معلومات تبدیل کریں</button></div>`;
+  if(ME?.owner)h+=`<div class="r"><button onclick="toggle('${m.id}')">${m.active?'غیر فعال':'فعال'} کریں</button><button onclick="reset('${m.id}')">نیا پاس ورڈ / ایڈمن</button><button onclick="revoke('${m.id}')">ایڈمن ختم کریں</button><button class="d" onclick="del('${m.id}')">حذف کریں</button></div>`;
+  h+='<h3>ہفتہ وار ٹائم ٹیبل</h3>'+[0,1,2,3,4,5,6].map(d=>`<div class="c">${day(d)}${table(m,day(d))}</div>`).join('');
+ }
+ if(v==='times'&&m&&mine(m)){
+  const date=view[2],t=times(m,date);
+  h+=`<div class="c"><h3>${esc(m.name)}</h3><label>کس تاریخ سے لاگو ہو<input type="date" value="${date}" onchange="view[2]=this.value;render()"></label>
+<table><tr><th>نماز<th>اذان<th>جماعت<th>اعلان</tr>${Object.keys(P).map(p=>`<tr><th>${P[p]}<td><input type="time" id="a${p}" value="${t[p]?.a||''}"><td><input type="time" id="j${p}" value="${t[p]?.j||''}"><td><input type="checkbox" id="n${p}" ${t[p]?.off?'':'checked'}></tr>`).join('')}</table>
+<label><input type="checkbox" id="snd" style="width:auto" ${m.mute?'':'checked'}> صوتی اعلان فعال</label><div class="r"><button onclick="saveTimes('${m.id}')">محفوظ کریں</button></div></div>`;
+ }
+ if(v==='form'&&(m?mine(m):ME?.owner))h+=`<form class="c" onsubmit="event.preventDefault();saveForm('${m?.id||''}')">${Object.entries(F).map(([k,l])=>`<label>${l}<input id="f_${k}" value="${esc(m?.[k])}" ${k==='name'?'required':''}></label>`).join('')}<label>لوگو یا تصویر<input type="file" id="logo" accept="image/*"></label>${m?'':'<label>6 ہندسوں کا پاس ورڈ<input id="pw" type="password" inputmode="numeric" pattern="[0-9]{6}" required></label>'}<div class="r"><button>محفوظ کریں</button></div></form>`;
+ if(v==='login')h+=`<div class="c"><h3>امام صاحب</h3><label>مسجد<select id="lm">${M.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label><label>پاس ورڈ<input id="lp" type="password" inputmode="numeric" maxlength="6"></label><div class="r"><button onclick="login()">لاگ اِن</button></div></div>
+<div class="c"><h3>مالک (Owner)</h3><label>ای میل<input id="oe" type="email" dir="ltr"></label><label>پاس ورڈ<input id="op" type="password"></label><div class="r"><button onclick="ownerLogin()">Owner لاگ اِن</button><button onclick="ownerLogin(true)">پہلی بار Owner بنائیں</button></div></div>`;
+ if(v==='sound')h+=`<div class="c"><h3>آواز</h3><div class="r"><button onclick="enable()">آواز کی اجازت دیں</button><button onclick="play('a')">اذان ٹیسٹ</button><button onclick="play('j')">جماعت ٹیسٹ</button></div><label>آواز کی بلندی<input type="range" min="0" max="1" step=".1" value="${LS.get('vol',1)}" onchange="LS.set('vol',+this.value)"></label>
+<label>اذان کی MP3/WAV<input type="file" accept="audio/*" onchange="audioFile('a',this)"></label><label>جماعت اعلان کی MP3/WAV<input type="file" accept="audio/*" onchange="audioFile('j',this)"></label><p>اعلان تب ہی بجے گا جب ایپ کھلی اور اسکرین آن ہو۔</p></div>`;
+ A.innerHTML=h;
+}
+
+const login=safe(async()=>{const m=M.find(x=>x.id===$('lm').value);if(!m)return toast('مسجد منتخب کریں');
+ if(demo)ME={uid:m.adminUid};
+ else{try{await AU.signInWithEmailAndPassword(email(m.id,m.v),$('lp').value)}catch{return toast('غلط پاس ورڈ یا کنکشن کا مسئلہ')}}
+ LS.set('chosen',m.id);go('home')});
+const ownerLogin=safe(async first=>{
+ if(demo)ME={owner:true,uid:'o'};
+ else{const e=$('oe').value,p=$('op').value;
+  const c=first?await AU.createUserWithEmailAndPassword(e,p):await AU.signInWithEmailAndPassword(e,p);
+  if(first)await DB.doc('config/owner').set({uid:c.user.uid});
+  await setUser(c.user)}
+ go('home')});
+function logout(){demo?ME=null:AU.signOut();ME=null;hist=[];view=['home'];render()}
+async function makeAdmin(id,v,pw){
+ if(demo)return'demo-'+id+v;
+ const app=firebase.apps.find(a=>a.name==='x')||firebase.initializeApp(FIREBASE_CONFIG,'x');
+ const c=await app.auth().createUserWithEmailAndPassword(email(id,v),pw);await app.auth().signOut();return c.user.uid;
+}
+const shrink=f=>new Promise((ok,no)=>{const i=new Image;i.onload=()=>{const c=document.createElement('canvas');c.width=c.height=160;const s=Math.min(i.width,i.height);c.getContext('2d').drawImage(i,(i.width-s)/2,(i.height-s)/2,s,s,0,0,160,160);ok(c.toDataURL('image/jpeg',.8))};i.onerror=no;i.src=URL.createObjectURL(f)});
+const saveForm=safe(async id=>{
+ const old=M.find(x=>x.id===id),m=old?{...old}:{id:'m'+Date.now(),active:true,v:1,days:{}};
+ for(const k in F)m[k]=$('f_'+k).value.trim();
+ if(M.some(x=>x.id!==m.id&&x.name===m.name))return toast('اس نام کی مسجد پہلے موجود ہے، ساتھ محلہ لکھیں');
+ if($('logo').files[0])m.logo=await shrink($('logo').files[0]);
+ if(!old)m.adminUid=await makeAdmin(m.id,1,$('pw').value);
+ await save(m);toast('محفوظ ہو گیا');back()});
+const saveTimes=safe(async id=>{const m={...M.find(x=>x.id===id)},t={};
+ for(const p in P)t[p]={a:$('a'+p).value,j:$('j'+p).value,off:!$('n'+p).checked};
+ m.days={...m.days,[view[2]]:t};m.mute=!$('snd').checked;await save(m);toast('اوقات محفوظ ہو گئے');back()});
+const edit=(id,ch)=>save({...M.find(x=>x.id===id),...ch});
+const toggle=safe(id=>edit(id,{active:!M.find(x=>x.id===id).active}));
+const revoke=safe(async id=>{if(confirm('ایڈمن کے اختیارات ختم کریں؟'))await edit(id,{adminUid:''})});
+const reset=safe(async id=>{const pw=prompt('نیا 6 ہندسوں کا پاس ورڈ');if(!/^\d{6}$/.test(pw||''))return toast('6 ہندسے لکھیں');
+ const v=M.find(x=>x.id===id).v+1;await edit(id,{v,adminUid:await makeAdmin(id,v,pw)});toast('نیا پاس ورڈ فعال')});
+const del=safe(async id=>{if(!confirm('کیا یہ مسجد ہمیشہ کے لیے حذف کریں؟'))return;
+ if(demo){M=M.filter(x=>x.id!==id);LS.set('mosques',M)}else await DB.collection('mosques').doc(id).delete();go('home')});
+function backup(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(M)],{type:'application/json'}));a.download='masjid-backup-'+day()+'.json';a.click()}
+const restore=safe(async el=>{const d=JSON.parse(await el.files[0].text());if(!Array.isArray(d)||!confirm('موجودہ ریکارڈ بیک اپ سے بدل جائیں گے۔ جاری رکھیں؟'))return;
+ for(const m of d)if(m.id&&m.name)await save(m);toast('بحال ہو گیا')});
+
+function audioFile(k,el){const f=el.files[0];if(!f)return;if(f.size>1.5e6)return toast('فائل 1.5MB سے چھوٹی رکھیں');const r=new FileReader;r.onload=()=>{LS.set('au_'+k,r.result);toast('آواز محفوظ')};r.readAsDataURL(f)}
+function play(k){
+ const src=LS.get('au_'+k);
+ if(src){const a=new Audio(src);a.volume=LS.get('vol',1);a.play().catch(()=>toast('پہلے آواز کی اجازت دیں'));return}
+ if(!window.speechSynthesis)return toast('اس فون میں آواز دستیاب نہیں، MP3 منتخب کریں');
+ const u=new SpeechSynthesisUtterance(k==='a'?'اللہ اکبر، اللہ اکبر':'نماز کھڑی ہونے میں پانچ منٹ باقی ہیں، جلدی کریں۔');
+ u.lang=k==='a'?'ar-SA':'ur-PK';u.volume=LS.get('vol',1);speechSynthesis.speak(u);
+}
+function enable(){play('a');window.Notification?.requestPermission()}
+function tick(){
+ const m=chosen();if(!m||m.mute)return;const d=new Date(),n=d.getHours()*60+d.getMinutes(),t=times(m,day());
+ for(const p in P){if(!t[p]||t[p].off)continue;
+  for(const[k,at]of[['a',mins(t[p].a)],['j',t[p].j?mins(t[p].j)-5:null]]){
+   const key=[day(),m.id,p,k,at].join();if(at!==n||LS.get('done')===key)continue;
+   LS.set('done',key);const msg=P[p]+': '+(k==='a'?'اذان کا وقت ہو گیا':'جماعت میں پانچ منٹ باقی ہیں');
+   toast(msg);play(k);try{new Notification(m.name,{body:msg})}catch{}
+  }}
+}
+async function setUser(u){
+ if(!u){ME=null}else{const o=await DB.doc('config/owner').get();ME={uid:u.uid,owner:o.data()?.uid===u.uid}}
+ render();
+}
+if(demo)M=LS.get('mosques',[]);
+else if(!window.firebase)setTimeout(()=>toast('Firebase لوڈ نہیں ہوا۔ فائل ڈاؤن لوڈ کر کے Chrome میں کھولیں اور انٹرنیٹ چیک کریں'),2600);
+else{firebase.initializeApp(FIREBASE_CONFIG);AU=firebase.auth();DB=firebase.firestore();
+ DB.enablePersistence().catch(()=>{});
+ DB.collection('mosques').onSnapshot(s=>{M=s.docs.map(d=>({...d.data(),id:d.id}));if(!['form','times','login','sound'].includes(view[0]))render();else if(view[0]==='login'&&!$('lm')?.length)render()},()=>toast('ڈیٹا نہیں مل سکا۔ Rules چیک کریں'));
+ AU.onAuthStateChanged(safe(setUser))}
+render();
+setInterval(()=>{tick();if($('next'))$('next').innerHTML=next()},1000);
+setTimeout(()=>{$('splash').remove();if(!ME&&view[0]==='home')go('login')},2500);
+</script>
+</body>
+</html>
