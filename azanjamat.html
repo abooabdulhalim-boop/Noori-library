@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="ur" dir="rtl">
 <head>
@@ -20,6 +21,10 @@ service cloud.firestore {
    allow read: if true;
    allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
   }
+  match /audio/{k} {
+   allow read: if true;
+   allow write: if owner();
+  }
   match /mosques/{id} {
    allow read: if true;
    allow create, delete: if owner();
@@ -36,6 +41,7 @@ service cloud.firestore {
 body{margin:0;background:var(--bg);color:#14261f;font:17px/2 "Noto Nastaliq Urdu","Jameel Noori Nastaleeq",serif}
 header{background:var(--g);color:#fff;padding:8px 12px;border-bottom:4px solid var(--au);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 header b{flex:1;min-width:200px}
+#clock{background:#073b2b;color:#f4d98a;text-align:center;padding:8px;font:700 clamp(34px,12vw,64px)/1.3 system-ui,sans-serif;font-variant-numeric:tabular-nums}
 main{max-width:900px;margin:auto;padding:12px}
 button,input,select{font:inherit;border-radius:10px;border:1px solid #bcd;padding:6px 12px}
 button{background:var(--g);color:#fff;border:0;cursor:pointer;min-height:46px}
@@ -63,6 +69,7 @@ img.l{width:56px;height:56px;border-radius:50%;object-fit:cover}
 <button onclick="go('home')">ہوم</button><button onclick="back()">واپس</button>
 <button onclick="go('list')">تمام مساجد</button><button onclick="go('sound')">آواز</button>
 <button id="auth" onclick="ME?logout():go('login')">لاگ اِن</button></header>
+<div id="clock" dir="ltr" role="timer"></div>
 <main id="app"></main>
 <div id="toast" role="alert"></div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
@@ -86,7 +93,7 @@ const LS={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{retur
 const day=(n=0)=>{const d=new Date();d.setDate(d.getDate()+n);return d.toLocaleDateString('en-CA')};
 const h12=t=>{if(!t)return'—';let[h,m]=t.split(':');return(h%12||12)+':'+m+(h<12?' AM':' PM')};
 const mins=t=>t?t.split(':')[0]*60+ +t.split(':')[1]:null;
-let DB=null,AU=null,M=[],ME=null,view=['home'],hist=[];
+let DB=null,AU=null,M=[],ME=null,view=['home'],hist=[],AUD={};
 const demo=!FIREBASE_CONFIG.apiKey;
 
 function toast(s){$('toast').textContent=s;$('toast').style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').style.display='none',8000)}
@@ -118,6 +125,21 @@ function next(){
  return`<b>${esc(m.name)}</b>${line('اذان',find('a'))}${line('جماعت',find('j'))}`;
 }
 
+// اعلان کی آواز: صرف Owner بدل سکتا ہے
+function audioRow(k,label){
+ return`<div class="c"><b>${label}</b><div>${AUD[k]?'Owner کی آواز موجود ہے':'ابھی کوئی فائل نہیں، فون کی آواز چلے گی'}</div><div class="r"><button onclick="play('${k}')">سنیں</button>${ME?.owner&&AUD[k]?`<button class="d" onclick="removeAudio('${k}')">ہٹائیں</button>`:''}</div>${ME?.owner?`<label>نئی MP3/WAV اپلوڈ کریں (700KB تک)<input type="file" accept="audio/*" onchange="audioFile('${k}',this)"></label>`:''}</div>`;
+}
+async function setAudio(k,data){
+ if(!ME?.owner)return toast('یہ اختیار صرف Owner کو ہے');
+ if(demo){data?AUD[k]=data:delete AUD[k];LS.set('audio',AUD);render()}
+ else{const ref=DB.collection('audio').doc(k);data?await ref.set({d:data}):await ref.delete()}
+ toast(data?'آواز سب صارفین کے لیے محفوظ ہو گئی':'آواز ہٹا دی گئی');
+}
+const audioFile=safe(async(k,el)=>{const f=el.files[0];if(!f)return;if(f.size>7e5)return toast('فائل 700KB سے چھوٹی رکھیں');
+ const data=await new Promise((ok,no)=>{const r=new FileReader;r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f)});
+ await setAudio(k,data)});
+const removeAudio=safe(async k=>{if(confirm('یہ آواز سب کے لیے ہٹا دیں؟'))await setAudio(k,null)});
+
 function render(){
  const[v,id]=view,A=$('app'),m=M.find(x=>x.id===id);
  $('auth').textContent=ME?'لاگ آؤٹ':'لاگ اِن';
@@ -144,8 +166,7 @@ function render(){
  if(v==='form'&&(m?mine(m):ME?.owner))h+=`<form class="c" onsubmit="event.preventDefault();saveForm('${m?.id||''}')">${Object.entries(F).map(([k,l])=>`<label>${l}<input id="f_${k}" value="${esc(m?.[k])}" ${k==='name'?'required':''}></label>`).join('')}<label>لوگو یا تصویر<input type="file" id="logo" accept="image/*"></label>${m?'':'<label>6 ہندسوں کا پاس ورڈ<input id="pw" type="password" inputmode="numeric" pattern="[0-9]{6}" required></label>'}<div class="r"><button>محفوظ کریں</button></div></form>`;
  if(v==='login')h+=`<div class="c"><h3>امام صاحب</h3><label>مسجد<select id="lm">${M.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label><label>پاس ورڈ<input id="lp" type="password" inputmode="numeric" maxlength="6"></label><div class="r"><button onclick="login()">لاگ اِن</button></div></div>
 <div class="c"><h3>مالک (Owner)</h3><label>ای میل<input id="oe" type="email" dir="ltr"></label><label>پاس ورڈ<input id="op" type="password"></label><div class="r"><button onclick="ownerLogin()">Owner لاگ اِن</button><button onclick="ownerLogin(true)">پہلی بار Owner بنائیں</button></div></div>`;
- if(v==='sound')h+=`<div class="c"><h3>آواز</h3><div class="r"><button onclick="enable()">آواز کی اجازت دیں</button><button onclick="play('a')">اذان ٹیسٹ</button><button onclick="play('j')">جماعت ٹیسٹ</button></div><label>آواز کی بلندی<input type="range" min="0" max="1" step=".1" value="${LS.get('vol',1)}" onchange="LS.set('vol',+this.value)"></label>
-<label>اذان کی MP3/WAV<input type="file" accept="audio/*" onchange="audioFile('a',this)"></label><label>جماعت اعلان کی MP3/WAV<input type="file" accept="audio/*" onchange="audioFile('j',this)"></label><p>اعلان تب ہی بجے گا جب ایپ کھلی اور اسکرین آن ہو۔</p></div>`;
+ if(v==='sound')h+=`<div class="c"><h3>آواز</h3><div class="r"><button onclick="enable()">آواز کی اجازت دیں</button></div><label>آواز کی بلندی<input type="range" min="0" max="1" step=".1" value="${LS.get('vol',1)}" onchange="LS.set('vol',+this.value)"></label><p>اعلان تب ہی بجے گا جب ایپ کھلی اور اسکرین آن ہو۔</p></div>`+audioRow('a','اذان کا اعلان')+audioRow('j','جماعت کا اعلان');
  A.innerHTML=h;
 }
 
@@ -156,11 +177,8 @@ const login=safe(async()=>{const m=M.find(x=>x.id===$('lm').value);if(!m)return 
 const ownerLogin=safe(async first=>{
  if(demo)ME={owner:true,uid:'o'};
  else{const e=$('oe').value,p=$('op').value;
-  let c;
-  try{c=first?await AU.createUserWithEmailAndPassword(e,p):await AU.signInWithEmailAndPassword(e,p)}
-  catch(x){if(x.code!=='auth/email-already-in-use')throw x;c=await AU.signInWithEmailAndPassword(e,p)}
-  if(first){const r=DB.doc('config/owner'),o=await r.get();
-   if(!o.exists)await r.set({uid:c.user.uid});else if(o.data().uid!==c.user.uid)toast('Owner پہلے سے کوئی اور اکاؤنٹ ہے')}
+  const c=first?await AU.createUserWithEmailAndPassword(e,p):await AU.signInWithEmailAndPassword(e,p);
+  if(first)await DB.doc('config/owner').set({uid:c.user.uid});
   await setUser(c.user)}
  go('home')});
 function logout(){demo?ME=null:AU.signOut();ME=null;hist=[];view=['home'];render()}
@@ -191,11 +209,9 @@ function backup(){const a=document.createElement('a');a.href=URL.createObjectURL
 const restore=safe(async el=>{const d=JSON.parse(await el.files[0].text());if(!Array.isArray(d)||!confirm('موجودہ ریکارڈ بیک اپ سے بدل جائیں گے۔ جاری رکھیں؟'))return;
  for(const m of d)if(m.id&&m.name)await save(m);toast('بحال ہو گیا')});
 
-function audioFile(k,el){const f=el.files[0];if(!f)return;if(f.size>1.5e6)return toast('فائل 1.5MB سے چھوٹی رکھیں');const r=new FileReader;r.onload=()=>{LS.set('au_'+k,r.result);toast('آواز محفوظ')};r.readAsDataURL(f)}
 function play(k){
- const src=LS.get('au_'+k);
- if(src){const a=new Audio(src);a.volume=LS.get('vol',1);a.play().catch(()=>toast('پہلے آواز کی اجازت دیں'));return}
- if(!window.speechSynthesis)return toast('اس فون میں آواز دستیاب نہیں، MP3 منتخب کریں');
+ if(AUD[k]){const a=new Audio(AUD[k]);a.volume=LS.get('vol',1);a.play().catch(()=>toast('پہلے آواز کی اجازت دیں'));return}
+ if(!window.speechSynthesis)return toast('اس فون میں آواز دستیاب نہیں');
  const u=new SpeechSynthesisUtterance(k==='a'?'اللہ اکبر، اللہ اکبر':'نماز کھڑی ہونے میں پانچ منٹ باقی ہیں، جلدی کریں۔');
  u.lang=k==='a'?'ar-SA':'ur-PK';u.volume=LS.get('vol',1);speechSynthesis.speak(u);
 }
@@ -213,16 +229,17 @@ async function setUser(u){
  if(!u){ME=null}else{const o=await DB.doc('config/owner').get();ME={uid:u.uid,owner:o.data()?.uid===u.uid}}
  render();
 }
-if(demo)M=LS.get('mosques',[]);
+const clock=()=>$('clock').textContent=new Date().toLocaleTimeString('en-US');
+if(demo){M=LS.get('mosques',[]);AUD=LS.get('audio',{})}
 else if(!window.firebase)setTimeout(()=>toast('Firebase لوڈ نہیں ہوا۔ فائل ڈاؤن لوڈ کر کے Chrome میں کھولیں اور انٹرنیٹ چیک کریں'),2600);
 else{firebase.initializeApp(FIREBASE_CONFIG);AU=firebase.auth();DB=firebase.firestore();
  DB.enablePersistence().catch(()=>{});
  DB.collection('mosques').onSnapshot(s=>{M=s.docs.map(d=>({...d.data(),id:d.id}));if(!['form','times','login','sound'].includes(view[0]))render();else if(view[0]==='login'&&!$('lm')?.length)render()},()=>toast('ڈیٹا نہیں مل سکا۔ Rules چیک کریں'));
+ DB.collection('audio').onSnapshot(s=>{AUD={};s.forEach(d=>AUD[d.id]=d.data().d);if(view[0]==='sound')render()},()=>toast('آواز نہیں مل سکی۔ Rules چیک کریں'));
  AU.onAuthStateChanged(safe(setUser))}
-render();
-setInterval(()=>{tick();if($('next'))$('next').innerHTML=next()},1000);
+render();clock();
+setInterval(()=>{clock();tick();if($('next'))$('next').innerHTML=next()},1000);
 setTimeout(()=>{$('splash').remove();if(!ME&&view[0]==='home')go('login')},2500);
 </script>
 </body>
 </html>
-
